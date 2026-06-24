@@ -1,0 +1,9 @@
+{
+	"servers": {
+		"my-mcp-server-7f84b85d": {
+			"url": "claude mcp add --scope project --transport http supabase \"https://mcp.supabase.com/mcp?project_ref=tmrsxaoxetjhkjeeellq&read_only=true\"",
+			"type": "http"
+		}
+	},
+	"inputs": []
+}
