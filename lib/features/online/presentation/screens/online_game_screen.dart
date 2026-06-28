@@ -37,12 +37,12 @@ class _OnlineGameScreenState extends State<OnlineGameScreen> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<OnlineGameBloc>().add(OnlineGameInitialized(
-        game:             widget.game,
-        myPlayerId:       widget.myPlayerId,
-        myUsername:       widget.myUsername,
-        opponentUsername: widget.opponentUsername,
-        iAmWhite:         widget.iAmWhite,
-      ));
+            game:             widget.game,
+            myPlayerId:       widget.myPlayerId,
+            myUsername:       widget.myUsername,
+            opponentUsername: widget.opponentUsername,
+            iAmWhite:         widget.iAmWhite,
+          ));
     });
   }
 
@@ -50,7 +50,6 @@ class _OnlineGameScreenState extends State<OnlineGameScreen> {
   Widget build(BuildContext context) {
     return PopScope(
       canPop: false,
-      // Correction : onPopInvokedWithResult remplace onPopInvoked (déprécié depuis v3.22)
       onPopInvokedWithResult: (_, __) => _showExitDialog(context),
       child: Scaffold(
         backgroundColor: AppColors.background,
@@ -70,7 +69,10 @@ class _OnlineGameScreenState extends State<OnlineGameScreen> {
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                           child: state.engine != null
-                              ? _OnlineBoardWidget(state: state)
+                              ? _OnlineBoardWidget(
+                                  state:    state,
+                                  iAmWhite: widget.iAmWhite,
+                                )
                               : const Center(
                                   child: CircularProgressIndicator(
                                     color: AppColors.gold,
@@ -89,8 +91,8 @@ class _OnlineGameScreenState extends State<OnlineGameScreen> {
                 if (state.phase == OnlineGamePhase.gameOver &&
                     !state.opponentDisconnected)
                   GameEndOverlay(
-                    winnerName: state.winnerName,
-                    gameStatus: state.engine?.gameStatus ?? GameConstants.resultDraw,
+                    winnerName:        state.winnerName,
+                    gameStatus:        state.engine?.gameStatus ?? GameConstants.resultDraw,
                     currentPlayerName: state.myUsername,
                     onPlayAgain: () => context.go('/online'),
                     onMainMenu:  () => context.go('/'),
@@ -103,6 +105,7 @@ class _OnlineGameScreenState extends State<OnlineGameScreen> {
     );
   }
 
+  // ── Background ────────────────────────────────────────────────
   Widget _buildBackground() => Container(
         decoration: const BoxDecoration(
           gradient: LinearGradient(
@@ -113,47 +116,41 @@ class _OnlineGameScreenState extends State<OnlineGameScreen> {
         ),
       );
 
+  // ── Top bar ───────────────────────────────────────────────────
   Widget _buildTopBar(BuildContext context, OnlineGameState state) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         child: Row(
           children: [
             IconButton(
               onPressed: () => _showExitDialog(context),
-              icon: const Icon(Icons.arrow_back_ios_rounded, color: AppColors.textSecondary),
+              icon: const Icon(Icons.arrow_back_ios_rounded,
+                  color: AppColors.textSecondary),
             ),
             const Spacer(),
             Column(
               children: [
-                Text(
-                  'EN LIGNE',
-                  style: GoogleFonts.cinzel(
-                    fontSize: 14,
-                    letterSpacing: 4,
-                    color: AppColors.success,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
+                Text('EN LIGNE',
+                    style: GoogleFonts.cinzel(
+                        fontSize: 14, letterSpacing: 4,
+                        color: AppColors.success, fontWeight: FontWeight.w700)),
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Container(
-                      width: 6,
-                      height: 6,
+                      width: 6, height: 6,
                       decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: AppColors.success,
-                      ),
-                    ).animate(onPlay: (c) => c.repeat())
+                          shape: BoxShape.circle,
+                          color: AppColors.success),
+                    )
+                        .animate(onPlay: (c) => c.repeat())
                         .fadeIn(duration: 800.ms)
                         .then()
                         .fadeOut(duration: 800.ms),
                     const SizedBox(width: 4),
-                    Text(
-                      'Connecté',
-                      style: GoogleFonts.raleway(
-                        fontSize: 9, color: AppColors.textMuted, letterSpacing: 1,
-                      ),
-                    ),
+                    Text('Connecté',
+                        style: GoogleFonts.raleway(
+                            fontSize: 9, color: AppColors.textMuted,
+                            letterSpacing: 1)),
                   ],
                 ),
               ],
@@ -169,59 +166,68 @@ class _OnlineGameScreenState extends State<OnlineGameScreen> {
               child: Text(
                 state.onlineGame?.roomCode ?? '',
                 style: GoogleFonts.cinzel(
-                  fontSize: 12, color: AppColors.gold, letterSpacing: 2,
-                ),
+                    fontSize: 12, color: AppColors.gold, letterSpacing: 2),
               ),
             ),
           ],
         ),
       );
 
-  Widget _buildOnlineInfoBar(OnlineGameState state) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Row(
-          children: [
-            _OnlinePlayerChip(
-              name:     widget.iAmWhite ? state.myUsername : state.opponentUsername,
-              isWhite:  true,
-              isMyTurn: state.engine?.currentPlayer == GameConstants.playerWhite,
-              isMe:     widget.iAmWhite,
-            ),
-            const Spacer(),
-            // Correction : _TurnDot reçoit maintenant un Player enum, pas un int
-            _TurnDot(currentPlayer: state.engine?.currentPlayer ?? GameConstants.playerWhite),
-            const Spacer(),
-            _OnlinePlayerChip(
-              name:     widget.iAmWhite ? state.opponentUsername : state.myUsername,
-              isWhite:  false,
-              isMyTurn: state.engine?.currentPlayer == GameConstants.playerBlack,
-              isMe:     !widget.iAmWhite,
-            ),
-          ],
-        ),
-      );
+  // ── Info bar (adversaire haut / moi bas) ──────────────────────
+  //
+  // La disposition est intentionnelle :
+  //   - En haut  → adversaire (pions à l'opposé)
+  //   - En bas   → moi         (pions devant moi)
+  //
+  Widget _buildOnlineInfoBar(OnlineGameState state) {
+    final myIsWhite  = widget.iAmWhite;
 
+    // Le chip "adversaire" est celui dont les pions sont en haut du plateau
+    final opponentChip = _OnlinePlayerChip(
+      name:     state.opponentUsername,
+      isWhite:  !myIsWhite,   // adversaire a la couleur opposée
+      isMyTurn: state.engine?.currentPlayer ==
+          (myIsWhite ? GameConstants.playerBlack : GameConstants.playerWhite),
+      isMe: false,
+    );
+
+    final myChip = _OnlinePlayerChip(
+      name:     state.myUsername,
+      isWhite:  myIsWhite,
+      isMyTurn: state.engine?.currentPlayer ==
+          (myIsWhite ? GameConstants.playerWhite : GameConstants.playerBlack),
+      isMe: true,
+    );
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        children: [
+          // Adversaire toujours à gauche, moi à droite
+          // (cohérent avec le board flippé : mes pions sont en bas)
+          opponentChip,
+          const Spacer(),
+          _TurnDot(
+              currentPlayer: state.engine?.currentPlayer ??
+                  GameConstants.playerWhite),
+          const Spacer(),
+          myChip,
+        ],
+      ),
+    );
+  }
+
+  // ── Status bar ────────────────────────────────────────────────
   Widget _buildStatusBar(OnlineGameState state) {
-    String message;
-    Color color;
-
-    switch (state.phase) {
-      case OnlineGamePhase.myTurn:
-        message = 'À votre tour de jouer';
-        color   = AppColors.gold;
-        break;
-      case OnlineGamePhase.opponentTurn:
-        message = '${state.opponentUsername} réfléchit...';
-        color   = AppColors.textSecondary;
-        break;
-      case OnlineGamePhase.submitting:
-        message = 'Envoi du coup...';
-        color   = AppColors.textMuted;
-        break;
-      default:
-        message = '';
-        color   = AppColors.textMuted;
-    }
+    final (message, color) = switch (state.phase) {
+      OnlineGamePhase.myTurn      => ('À votre tour de jouer', AppColors.gold),
+      OnlineGamePhase.opponentTurn => (
+          '${state.opponentUsername} réfléchit...',
+          AppColors.textSecondary
+        ),
+      OnlineGamePhase.submitting  => ('Envoi du coup...', AppColors.textMuted),
+      _                           => ('', AppColors.textMuted),
+    };
 
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 300),
@@ -231,22 +237,17 @@ class _OnlineGameScreenState extends State<OnlineGameScreen> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  if (state.phase == OnlineGamePhase.opponentTurn)
+                  if (state.phase == OnlineGamePhase.opponentTurn) ...[
                     const SizedBox(
-                      width: 12,
-                      height: 12,
+                      width: 12, height: 12,
                       child: CircularProgressIndicator(
-                        color: AppColors.textSecondary, strokeWidth: 1.5,
-                      ),
+                          color: AppColors.textSecondary, strokeWidth: 1.5),
                     ),
-                  if (state.phase == OnlineGamePhase.opponentTurn)
                     const SizedBox(width: 8),
-                  Text(
-                    message,
-                    style: GoogleFonts.raleway(
-                      fontSize: 13, color: color, letterSpacing: 0.5,
-                    ),
-                  ),
+                  ],
+                  Text(message,
+                      style: GoogleFonts.raleway(
+                          fontSize: 13, color: color, letterSpacing: 0.5)),
                 ],
               ),
             )
@@ -254,8 +255,8 @@ class _OnlineGameScreenState extends State<OnlineGameScreen> {
     );
   }
 
+  // ── Overlay déconnexion ───────────────────────────────────────
   Widget _buildDisconnectedOverlay(BuildContext context) => Container(
-        // Correction : withValues remplace withOpacity (déprécié)
         color: Colors.black.withValues(alpha: 0.9),
         child: Center(
           child: Padding(
@@ -263,32 +264,40 @@ class _OnlineGameScreenState extends State<OnlineGameScreen> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(Icons.wifi_off_rounded, color: AppColors.error, size: 64)
+                const Icon(Icons.wifi_off_rounded,
+                        color: AppColors.error, size: 64)
                     .animate()
                     .scale(
-                      begin: const Offset(0.5, 0.5),
-                      duration: 500.ms,
-                      curve: Curves.elasticOut,
-                    ),
+                        begin: const Offset(0.5, 0.5),
+                        duration: 500.ms,
+                        curve: Curves.elasticOut),
                 const SizedBox(height: 24),
-                Text(
-                  'Adversaire déconnecté',
-                  style: GoogleFonts.cinzel(
-                    fontSize: 20, color: AppColors.textPrimary, letterSpacing: 2,
-                  ),
-                ).animate(delay: 200.ms).fadeIn(),
+                Text('Adversaire déconnecté',
+                    style: GoogleFonts.cinzel(
+                        fontSize: 20, color: AppColors.textPrimary,
+                        letterSpacing: 2))
+                    .animate(delay: 200.ms)
+                    .fadeIn(),
                 const SizedBox(height: 12),
-                Text(
-                  'Votre adversaire a quitté la partie.',
-                  style: GoogleFonts.raleway(fontSize: 14, color: AppColors.textSecondary),
-                ).animate(delay: 400.ms).fadeIn(),
+                Text('Votre adversaire a quitté — vous avez gagné !',
+                    style: GoogleFonts.raleway(
+                        fontSize: 14, color: AppColors.textSecondary))
+                    .animate(delay: 400.ms)
+                    .fadeIn(),
                 const SizedBox(height: 48),
                 ElevatedButton(
                   onPressed: () => context.go('/'),
-                  child: Text(
-                    'RETOUR AU MENU',
-                    style: GoogleFonts.cinzel(letterSpacing: 3, fontSize: 13),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.gold,
+                    foregroundColor: AppColors.background,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 32, vertical: 14),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(4)),
                   ),
+                  child: Text('RETOUR AU MENU',
+                      style: GoogleFonts.cinzel(
+                          letterSpacing: 3, fontSize: 13)),
                 ).animate(delay: 600.ms).fadeIn().slideY(begin: 0.3),
               ],
             ),
@@ -296,6 +305,7 @@ class _OnlineGameScreenState extends State<OnlineGameScreen> {
         ),
       );
 
+  // ── Exit dialog ───────────────────────────────────────────────
   void _showExitDialog(BuildContext context) {
     showDialog(
       context: context,
@@ -305,10 +315,9 @@ class _OnlineGameScreenState extends State<OnlineGameScreen> {
           borderRadius: BorderRadius.circular(4),
           side: const BorderSide(color: AppColors.border),
         ),
-        title: Text(
-          'Quitter la partie ?',
-          style: GoogleFonts.cinzel(color: AppColors.textPrimary, fontSize: 16),
-        ),
+        title: Text('Quitter la partie ?',
+            style: GoogleFonts.cinzel(
+                color: AppColors.textPrimary, fontSize: 16)),
         content: Text(
           'Votre adversaire sera déclaré vainqueur si vous quittez.',
           style: GoogleFonts.raleway(color: AppColors.textSecondary),
@@ -316,10 +325,9 @@ class _OnlineGameScreenState extends State<OnlineGameScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: Text(
-              'Continuer',
-              style: GoogleFonts.raleway(color: AppColors.textSecondary),
-            ),
+            child: Text('Continuer',
+                style: GoogleFonts.raleway(
+                    color: AppColors.textSecondary)),
           ),
           ElevatedButton(
             onPressed: () {
@@ -327,11 +335,11 @@ class _OnlineGameScreenState extends State<OnlineGameScreen> {
               Navigator.pop(ctx);
               context.go('/');
             },
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
-            child: Text(
-              'Abandonner',
-              style: GoogleFonts.cinzel(color: Colors.white, letterSpacing: 1),
-            ),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.error),
+            child: Text('Abandonner',
+                style: GoogleFonts.cinzel(
+                    color: Colors.white, letterSpacing: 1)),
           ),
         ],
       ),
@@ -339,11 +347,33 @@ class _OnlineGameScreenState extends State<OnlineGameScreen> {
   }
 }
 
-// ── Online Board Widget ──────────────────────────────────────────
+// ════════════════════════════════════════════════════════════════
+// BOARD WIDGET — avec orientation selon le joueur
+// ════════════════════════════════════════════════════════════════
 
 class _OnlineBoardWidget extends StatelessWidget {
   final OnlineGameState state;
-  const _OnlineBoardWidget({required this.state});
+
+  /// true  = je suis blanc  → board affiché normalement (blancs en bas)
+  /// false = je suis noir   → board retourné à 180°     (noirs en bas)
+  final bool iAmWhite;
+
+  const _OnlineBoardWidget({
+    required this.state,
+    required this.iAmWhite,
+  });
+
+  // ── Conversion display ↔ canonical ───────────────────────────
+  //
+  // Le board engine est TOUJOURS en coordonnées canoniques :
+  //   row 0 = haut (côté noir)  /  row 9 = bas (côté blanc)
+  //
+  // Quand iAmWhite == false, on affiche le board retourné :
+  //   displayRow 0 → boardRow 9  (mes noirs apparaissent en bas)
+  //   displayRow 9 → boardRow 0
+  //
+  int _boardRow(int displayRow) => iAmWhite ? displayRow : (9 - displayRow);
+  int _boardCol(int displayCol) => iAmWhite ? displayCol : (9 - displayCol);
 
   @override
   Widget build(BuildContext context) {
@@ -353,26 +383,28 @@ class _OnlineBoardWidget extends StatelessWidget {
       child: Container(
         decoration: BoxDecoration(
           border: Border.all(
-            color: AppColors.success.withValues(alpha: 0.4), width: 2,
-          ),
+              color: AppColors.success.withValues(alpha: 0.4), width: 2),
           boxShadow: [
             BoxShadow(
               color: AppColors.success.withValues(alpha: 0.15),
-              blurRadius: 20,
-              spreadRadius: 2,
+              blurRadius: 20, spreadRadius: 2,
             ),
           ],
         ),
         child: GridView.builder(
           physics: const NeverScrollableScrollPhysics(),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 10,
-          ),
+              crossAxisCount: 10),
           itemCount: 100,
           itemBuilder: (context, index) {
-            final row = index ~/ 10;
-            final col = index % 10;
-            return _buildSquare(context, engine, row, col);
+            final displayRow = index ~/ 10;
+            final displayCol = index % 10;
+
+            // Convertir en coordonnées canoniques pour l'engine
+            final boardRow = _boardRow(displayRow);
+            final boardCol = _boardCol(displayCol);
+
+            return _buildSquare(context, engine, boardRow, boardCol);
           },
         ),
       ),
@@ -380,31 +412,40 @@ class _OnlineBoardWidget extends StatelessWidget {
   }
 
   Widget _buildSquare(
-      BuildContext context, GameEngine engine, int row, int col) {
-    final isDark     = (row + col) % 2 == 1;
-    final pos        = Position(row, col);
-    final piece      = engine.board[row][col];
+    BuildContext context,
+    GameEngine engine,
+    int boardRow,
+    int boardCol,
+  ) {
+    final isDark     = (boardRow + boardCol) % 2 == 1;
+    final pos        = Position(boardRow, boardCol);
+    final piece      = engine.board[boardRow][boardCol];
     final isSelected = state.selectedPosition == pos;
     final isPossible = state.possibleDestinations.contains(pos);
     final isLastFrom = state.lastMove?.from == pos;
     final isLastTo   = state.lastMove?.to == pos;
 
     return GestureDetector(
+      // On envoie la position canonique au bloc — l'engine n'a pas à savoir
+      // que l'affichage est retourné
       onTap: isDark && state.isMyTurn
-          ? () => context.read<OnlineGameBloc>().add(OnlinePieceSelected(pos))
+          ? () => context
+              .read<OnlineGameBloc>()
+              .add(OnlinePieceSelected(pos))
           : null,
       child: Container(
         color: isDark ? AppColors.boardDark : AppColors.boardLight,
         child: isDark
             ? Stack(
                 children: [
-                  if (isLastFrom || isLastTo) Container(color: AppColors.lastMove),
-                  if (isSelected) Container(color: AppColors.selectedTile),
+                  if (isLastFrom || isLastTo)
+                    Container(color: AppColors.lastMove),
+                  if (isSelected)
+                    Container(color: AppColors.selectedTile),
                   if (isPossible && piece.isEmpty)
                     Center(
                       child: Container(
-                        width: 12,
-                        height: 12,
+                        width: 12, height: 12,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           color: AppColors.gold.withValues(alpha: 0.7),
@@ -414,7 +455,8 @@ class _OnlineBoardWidget extends StatelessWidget {
                   if (isPossible && !piece.isEmpty)
                     Container(
                       decoration: BoxDecoration(
-                        border: Border.all(color: AppColors.error, width: 2),
+                        border: Border.all(
+                            color: AppColors.error, width: 2),
                         color: AppColors.error.withValues(alpha: 0.2),
                       ),
                     ),
@@ -427,6 +469,10 @@ class _OnlineBoardWidget extends StatelessWidget {
     );
   }
 }
+
+// ════════════════════════════════════════════════════════════════
+// PIECE WIDGET
+// ════════════════════════════════════════════════════════════════
 
 class _OnlinePiece extends StatelessWidget {
   final Piece piece;
@@ -481,21 +527,24 @@ class _OnlinePiece extends StatelessWidget {
         ),
         child: piece.isKing
             ? const Center(
-                child: Icon(Icons.star_rounded, color: AppColors.gold, size: 14),
-              )
+                child: Icon(Icons.star_rounded,
+                    color: AppColors.gold, size: 14))
             : null,
       ),
     );
   }
 }
 
-// ── Player Chips ─────────────────────────────────────────────────
+// ════════════════════════════════════════════════════════════════
+// PLAYER CHIPS + TURN DOT
+// ════════════════════════════════════════════════════════════════
 
 class _OnlinePlayerChip extends StatelessWidget {
   final String name;
   final bool isWhite;
   final bool isMyTurn;
   final bool isMe;
+
   const _OnlinePlayerChip({
     required this.name,
     required this.isWhite,
@@ -520,12 +569,12 @@ class _OnlinePlayerChip extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 10,
-            height: 10,
+            width: 10, height: 10,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: isWhite ? AppColors.pawnWhite : AppColors.pawnBlack,
-              border: Border.all(color: AppColors.gold.withValues(alpha: 0.5)),
+              border: Border.all(
+                  color: AppColors.gold.withValues(alpha: 0.5)),
             ),
           ),
           const SizedBox(width: 6),
@@ -537,26 +586,26 @@ class _OnlinePlayerChip extends StatelessWidget {
                 name.length > 10 ? '${name.substring(0, 10)}...' : name,
                 style: GoogleFonts.cinzel(
                   fontSize: 11,
-                  color: isMyTurn ? AppColors.textPrimary : AppColors.textSecondary,
-                  fontWeight: isMyTurn ? FontWeight.w700 : FontWeight.w400,
+                  color: isMyTurn
+                      ? AppColors.textPrimary
+                      : AppColors.textSecondary,
+                  fontWeight: isMyTurn
+                      ? FontWeight.w700
+                      : FontWeight.w400,
                 ),
               ),
               if (isMe)
-                Text(
-                  '(Vous)',
-                  style: GoogleFonts.raleway(fontSize: 8, color: AppColors.gold),
-                ),
+                Text('(Vous)',
+                    style: GoogleFonts.raleway(
+                        fontSize: 8, color: AppColors.gold)),
             ],
           ),
           if (isMyTurn) ...[
             const SizedBox(width: 6),
             Container(
-              width: 6,
-              height: 6,
+              width: 6, height: 6,
               decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                color: AppColors.success,
-              ),
+                  shape: BoxShape.circle, color: AppColors.success),
             )
                 .animate(onPlay: (c) => c.repeat())
                 .fadeIn(duration: 700.ms)
@@ -569,7 +618,6 @@ class _OnlinePlayerChip extends StatelessWidget {
   }
 }
 
-// Correction : _TurnDot reçoit un [Player] enum (plus un int)
 class _TurnDot extends StatelessWidget {
   final Player currentPlayer;
   const _TurnDot({required this.currentPlayer});
@@ -577,8 +625,7 @@ class _TurnDot extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AnimatedContainer(
         duration: const Duration(milliseconds: 300),
-        width: 24,
-        height: 24,
+        width: 24, height: 24,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: currentPlayer == GameConstants.playerWhite

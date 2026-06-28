@@ -3,14 +3,25 @@ import '../../../game/domain/entities/game_entities.dart';
 import '../../../game/domain/usecases/game_engine.dart';
 
 abstract class OnlineGameRepository {
-  /// Create a new waiting game room. Returns (gameId, roomCode).
-  Future<({String gameId, String roomCode})> createGame(String whitePlayerId);
+  /// Crée une room en attente.
+  /// [creatorColor] : couleur choisie par le créateur (prioritaire).
+  Future<({String gameId, String roomCode})> createGame(
+    String creatorPlayerId, {
+    PieceColor creatorColor = PieceColor.white,
+  });
 
-  /// Join an existing game by room code.
-  Future<({String gameId, String whitePlayerId, String whiteUsername, String? error})>
-      joinGame(String roomCode, String blackPlayerId);
+  /// Rejoint une partie via room code.
+  /// La couleur du joiner est déduite côté Supabase (opposée au créateur).
+  Future<({
+    String gameId,
+    String creatorId,
+    String creatorUsername,
+    PieceColor creatorColor,
+    PieceColor joinerColor,
+    String? error,
+  })> joinGame(String roomCode, String joinerPlayerId);
 
-  /// Submit a move to Supabase and broadcast via Realtime.
+  /// Soumet un coup et synchronise l'état du plateau.
   Future<void> submitMove({
     required String gameId,
     required String playerId,
@@ -19,24 +30,24 @@ abstract class OnlineGameRepository {
     required int moveNumber,
   });
 
-  /// Finalize game and update both players' stats.
+  /// Finalise la partie et met à jour les stats des deux joueurs.
   Future<void> finalizeGame({
     required String gameId,
     required String? winnerId,
     required String whitePlayerId,
     required String blackPlayerId,
-    required String result,
+    required String result, // 'white_wins' | 'black_wins' | 'draw'
   });
 
-  /// Stream game state changes (Supabase Realtime).
+  /// Stream Realtime des changements de la partie.
   Stream<OnlineGame> watchGame(String gameId);
 
-  /// Stream incoming moves for a game.
+  /// Stream Realtime des coups reçus.
   Stream<Map<String, dynamic>> watchMoves(String gameId);
 
-  /// Get game by id.
+  /// Récupère une partie par son ID.
   Future<OnlineGame?> getGame(String gameId);
 
-  /// Abandon a game (mark as abandoned).
+  /// Marque la partie comme abandonnée (joueur qui quitte).
   Future<void> abandonGame(String gameId);
 }

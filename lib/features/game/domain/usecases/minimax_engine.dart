@@ -5,46 +5,43 @@ import 'game_engine.dart';
 import 'board_evaluator.dart';
 import 'ai_difficulty.dart';
 
-/// Minimax algorithm with Alpha-Beta pruning for French checkers.
+/// Moteur Minimax avec élagage Alpha-Bêta pour les dames françaises.
 ///
-/// AI plays as BLACK (player 2).
-/// Maximizing node = BLACK's turn (AI wants to maximize score).
-/// Minimizing node = WHITE's turn (AI wants to minimize score).
-///
-/// Alpha-Beta pruning dramatically reduces the search space:
-/// - Depth 2: ~instant
-/// - Depth 5: < 1 second on most boards
-/// - Depth 8: 1-3 seconds in complex positions
+/// L'IA joue toujours NOIR (player 2).
+/// Nœud maximisant = tour de NOIR   (veut maximiser le score).
+/// Nœud minimisant = tour de BLANC  (veut minimiser le score).
 class MinimaxEngine {
   final AiDifficulty difficulty;
   final Random _random = Random();
 
-  // Transposition table for caching evaluated positions
+  // Cache de positions déjà évaluées
   final Map<String, _TTEntry> _transpositionTable = {};
   static const int _ttMaxSize = 50000;
 
   int _nodesEvaluated = 0;
-  int _prunings = 0;
+  int _prunings       = 0;
 
   MinimaxEngine({required this.difficulty});
 
-  /// Find the best move for the AI (BLACK player).
-  /// Returns null if no moves available (game over).
+  // ── Point d'entrée public ────────────────────────────────────
+
+  /// Retourne le meilleur coup pour l'IA (NOIR).
+  /// Retourne null si aucun coup disponible (fin de partie).
   Future<Move?> findBestMove(GameEngine engine) async {
     _nodesEvaluated = 0;
-    _prunings = 0;
+    _prunings       = 0;
     _transpositionTable.clear();
 
     final moves = engine.getValidMoves();
     if (moves.isEmpty) return null;
-    if (moves.length == 1) return moves.first; // No choice
+    if (moves.length == 1) return moves.first;
 
-    // Easy mode: sometimes pick a random move
-    if (difficulty.randomness > 0 && _random.nextDouble() < difficulty.randomness) {
+    // Mode FACILE : coup aléatoire selon probabilité
+    if (difficulty.randomness > 0 &&
+        _random.nextDouble() < difficulty.randomness) {
       return moves[_random.nextInt(moves.length)];
     }
 
-    // Iterative deepening for better move ordering at deeper depths
     Move? bestMove;
     if (difficulty.depth >= 6) {
       bestMove = await _iterativeDeepening(engine, moves);
@@ -55,8 +52,8 @@ class MinimaxEngine {
     return bestMove ?? moves.first;
   }
 
-  /// Iterative deepening: search shallower depths first, use results
-  /// to order moves for deeper search (improves alpha-beta efficiency)
+  // ── Approfondissement itératif ───────────────────────────────
+
   Future<Move?> _iterativeDeepening(GameEngine engine, List<Move> moves) async {
     Move? bestMove;
     List<Move> orderedMoves = List.from(moves);
@@ -65,28 +62,27 @@ class MinimaxEngine {
       final result = _minimaxRootWithOrdering(engine, orderedMoves, d);
       if (result.move != null) {
         bestMove = result.move;
-        // Put best move first for next iteration
         orderedMoves.remove(bestMove);
         orderedMoves.insert(0, bestMove!);
       }
-      // Yield to event loop to keep UI responsive
-      await Future.delayed(Duration.zero);
+      await Future.delayed(Duration.zero); // garde l'UI réactive
     }
     return bestMove;
   }
 
-  Move? _minimaxRoot(GameEngine engine, List<Move> moves) {
-    return _minimaxRootWithOrdering(engine, moves, difficulty.depth).move;
-  }
+  Move? _minimaxRoot(GameEngine engine, List<Move> moves) =>
+      _minimaxRootWithOrdering(engine, moves, difficulty.depth).move;
 
   _SearchResult _minimaxRootWithOrdering(
-      GameEngine engine, List<Move> moves, int depth) {
+    GameEngine engine,
+    List<Move> moves,
+    int depth,
+  ) {
     int bestScore = -999999;
     Move? bestMove;
     int alpha = -999999;
     const int beta = 999999;
 
-    // Move ordering: captures first, then center moves
     final orderedMoves = _orderMoves(moves);
 
     for (final move in orderedMoves) {
@@ -98,12 +94,12 @@ class MinimaxEngine {
         depth - 1,
         alpha,
         beta,
-        false, // next is minimizing (WHITE's turn)
+        false, // prochain tour = BLANC (minimisant)
       );
 
       if (score > bestScore) {
         bestScore = score;
-        bestMove = move;
+        bestMove  = move;
       }
       alpha = max(alpha, bestScore);
     }
@@ -111,21 +107,19 @@ class MinimaxEngine {
     return _SearchResult(bestMove, bestScore);
   }
 
-  int _minimax(
-    GameEngine engine,
-    int depth,
-    int alpha,
-    int beta,
-    bool isMaximizing,
-  ) {
+  // ── Minimax récursif ─────────────────────────────────────────
+
+  int _minimax(GameEngine engine, int depth, int alpha, int beta, bool isMaximizing) {
     _nodesEvaluated++;
 
-    // Terminal conditions
     if (depth == 0 || engine.isGameOver) {
-      return _quiescenceSearch(engine, alpha, beta, isMaximizing, 2);
+      return _quiescenceSearch(
+        engine, alpha, beta, isMaximizing, difficulty.quiescenceDepth,
+      );
     }
 
-    // Transposition table lookup
+    // ── Transposition table ──────────────────────────────────
+    // FIX : la clé inclut maintenant le owner de chaque pièce
     final key = _boardKey(engine, isMaximizing);
     final ttEntry = _transpositionTable[key];
     if (ttEntry != null && ttEntry.depth >= depth) {
@@ -133,15 +127,13 @@ class MinimaxEngine {
     }
 
     final moves = engine.getValidMoves();
-    if (moves.isEmpty) {
-      return BoardEvaluator.evaluate(engine);
-    }
+    if (moves.isEmpty) return BoardEvaluator.evaluate(engine);
 
     final orderedMoves = _orderMoves(moves);
     int score;
 
     if (isMaximizing) {
-      // BLACK's turn — maximize
+      // NOIR — maximise
       score = -999999;
       for (final move in orderedMoves) {
         final cloned = _cloneEngine(engine);
@@ -149,13 +141,10 @@ class MinimaxEngine {
         final childScore = _minimax(cloned, depth - 1, alpha, beta, false);
         score = max(score, childScore);
         alpha = max(alpha, score);
-        if (beta <= alpha) {
-          _prunings++;
-          break; // Beta cutoff
-        }
+        if (beta <= alpha) { _prunings++; break; }
       }
     } else {
-      // WHITE's turn — minimize
+      // BLANC — minimise
       score = 999999;
       for (final move in orderedMoves) {
         final cloned = _cloneEngine(engine);
@@ -163,14 +152,10 @@ class MinimaxEngine {
         final childScore = _minimax(cloned, depth - 1, alpha, beta, true);
         score = min(score, childScore);
         beta = min(beta, score);
-        if (beta <= alpha) {
-          _prunings++;
-          break; // Alpha cutoff
-        }
+        if (beta <= alpha) { _prunings++; break; }
       }
     }
 
-    // Store in transposition table
     if (_transpositionTable.length < _ttMaxSize) {
       _transpositionTable[key] = _TTEntry(score: score, depth: depth);
     }
@@ -178,8 +163,9 @@ class MinimaxEngine {
     return score;
   }
 
-  /// Quiescence search: continue evaluating capture sequences
-  /// to avoid the "horizon effect" (stopping at a bad moment)
+  // ── Recherche de quiescence ──────────────────────────────────
+  // Continue d'explorer les captures pour éviter l'effet d'horizon.
+
   int _quiescenceSearch(
     GameEngine engine,
     int alpha,
@@ -188,16 +174,13 @@ class MinimaxEngine {
     int depth,
   ) {
     final standPat = BoardEvaluator.evaluate(engine);
-
     if (depth == 0 || engine.isGameOver) return standPat;
 
     if (isMaximizing) {
       if (standPat >= beta) return beta;
       if (standPat > alpha) alpha = standPat;
 
-      // Only explore capture moves
-      final captures = engine.getValidMoves().where((m) => m.isCapture).toList();
-      for (final move in captures) {
+      for (final move in engine.getValidMoves().where((m) => m.isCapture)) {
         final cloned = _cloneEngine(engine);
         cloned.applyMove(move);
         final score = _quiescenceSearch(cloned, alpha, beta, false, depth - 1);
@@ -207,74 +190,85 @@ class MinimaxEngine {
       return alpha;
     } else {
       if (standPat <= alpha) return alpha;
-      if (standPat < beta) beta = standPat;
+      if (standPat < beta)  beta  = standPat;
 
-      final captures = engine.getValidMoves().where((m) => m.isCapture).toList();
-      for (final move in captures) {
+      for (final move in engine.getValidMoves().where((m) => m.isCapture)) {
         final cloned = _cloneEngine(engine);
         cloned.applyMove(move);
         final score = _quiescenceSearch(cloned, alpha, beta, true, depth - 1);
         if (score <= alpha) return alpha;
-        if (score < beta) beta = score;
+        if (score < beta)  beta  = score;
       }
       return beta;
     }
   }
 
-  /// Move ordering heuristic: evaluate captures first, then center moves.
-  /// Better ordering → more alpha-beta cutoffs → faster search.
+  // ── Ordonnancement des coups ─────────────────────────────────
+  // Captures multiples d'abord → plus d'élagages Alpha-Bêta.
+
   List<Move> _orderMoves(List<Move> moves) {
     return List.from(moves)
       ..sort((a, b) {
-        // Multi-captures first
-        final captureDiff = b.captures.length.compareTo(a.captures.length);
-        if (captureDiff != 0) return captureDiff;
-        // Then moves toward center
-        final aCenterScore = _centerScore(a.to);
-        final bCenterScore = _centerScore(b.to);
-        return bCenterScore.compareTo(aCenterScore);
+        // 1. Captures multiples en premier
+        final capDiff = b.captures.length.compareTo(a.captures.length);
+        if (capDiff != 0) return capDiff;
+        // 2. Puis moves vers le centre
+        return _centerScore(b.to).compareTo(_centerScore(a.to));
       });
   }
 
   int _centerScore(Position pos) {
-    // Distance to center (4.5, 4.5) — lower distance = higher score
     final dr = (pos.row - 4.5).abs();
     final dc = (pos.col - 4.5).abs();
     return (10 - (dr + dc)).round();
   }
 
-  /// Deep clone of a GameEngine for simulation
+  // ── Clone de l'engine ────────────────────────────────────────
+
   GameEngine _cloneEngine(GameEngine source) {
     final clonedBoard = source.board
         .map((row) => List<Piece>.from(row))
         .toList();
 
     return GameEngine.cloned(
-      board: clonedBoard,
-      currentPlayer: source.currentPlayer,
-      gameStatus: source.gameStatus,
-      moveHistory: List.from(source.moveHistory),
-      whitePieceCount: source.whitePieceCount,
-      blackPieceCount: source.blackPieceCount,
+      board:               clonedBoard,
+      currentPlayer:       source.currentPlayer,
+      gameStatus:          source.gameStatus,
+      moveHistory:         List.from(source.moveHistory),
+      whitePieceCount:     source.whitePieceCount,
+      blackPieceCount:     source.blackPieceCount,
       movesWithoutCapture: source.movesWithoutCapture,
     );
   }
 
-  /// Generate a compact board key for the transposition table
+  // ── Clé de transposition ─────────────────────────────────────
+  //
+  // CORRECTION CRITIQUE : encode owner + type pour chaque case.
+  // Avant : seul `.type` était encodé → blanc et noir identiques
+  //         → le cache retournait des valeurs erronées pour toutes
+  //            les positions → l'IA choisissait toujours le même coup.
+  //
+  // Encoding : 0=vide · 1=pion blanc · 2=pion noir · 3=dame blanche · 4=dame noire
+  //
   String _boardKey(GameEngine engine, bool isMaximizing) {
-    final sb = StringBuffer();
+    final buf = StringBuffer();
     for (int r = 0; r < 10; r++) {
       for (int c = 0; c < 10; c++) {
-        sb.write(engine.board[r][c].type);
+        final p = engine.board[r][c];
+        if (p.isEmpty)           buf.write('0');
+        else if (p.isWhite && p.isPawn) buf.write('1');
+        else if (p.isBlack && p.isPawn) buf.write('2');
+        else if (p.isWhite && p.isKing) buf.write('3');
+        else                     buf.write('4');
       }
     }
-    sb.write(isMaximizing ? 'M' : 'N');
-    return sb.toString();
+    buf.write(isMaximizing ? 'M' : 'N');
+    return buf.toString();
   }
 
-  // Debug stats
+  // Debug
   int get nodesEvaluated => _nodesEvaluated;
-  int get prunings => _prunings;
+  int get prunings       => _prunings;
 }
 
 class _SearchResult {

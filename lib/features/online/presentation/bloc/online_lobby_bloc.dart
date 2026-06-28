@@ -4,16 +4,20 @@ import 'package:equatable/equatable.dart';
 import '../../domain/entities/online_game.dart';
 import '../../domain/repositories/online_game_repository.dart';
 
-// ─── EVENTS ────────────────────────────────────────────────────
+// ═══════════════════════════════════════════════════════════════
+// EVENTS
+// ═══════════════════════════════════════════════════════════════
 
 abstract class OnlineLobbyEvent extends Equatable {
   @override List<Object?> get props => [];
 }
 
+/// L'utilisateur clique "CRÉER LA PARTIE" avec la couleur choisie
 class CreateGameRequested extends OnlineLobbyEvent {
   final String playerId;
-  CreateGameRequested(this.playerId);
-  @override List<Object?> get props => [playerId];
+  final PieceColor chosenColor;
+  CreateGameRequested(this.playerId, this.chosenColor);
+  @override List<Object?> get props => [playerId, chosenColor];
 }
 
 class JoinGameRequested extends OnlineLobbyEvent {
@@ -23,21 +27,27 @@ class JoinGameRequested extends OnlineLobbyEvent {
   @override List<Object?> get props => [roomCode, playerId];
 }
 
-class WaitingForOpponent extends OnlineLobbyEvent {
+class _WaitingForOpponent extends OnlineLobbyEvent {
   final String gameId;
-  WaitingForOpponent(this.gameId);
-  @override List<Object?> get props => [gameId];
+  final String roomCode;
+  _WaitingForOpponent(this.gameId, this.roomCode);
+  @override List<Object?> get props => [gameId, roomCode];
 }
 
-class OpponentJoined extends OnlineLobbyEvent {
+class _OpponentJoined extends OnlineLobbyEvent {
   final OnlineGame game;
-  OpponentJoined(this.game);
+  _OpponentJoined(this.game);
   @override List<Object?> get props => [game];
 }
 
+/// Room expirée sans être rejointe
+class _RoomExpired extends OnlineLobbyEvent {}
+
 class LobbyReset extends OnlineLobbyEvent {}
 
-// ─── STATES ────────────────────────────────────────────────────
+// ═══════════════════════════════════════════════════════════════
+// STATES
+// ═══════════════════════════════════════════════════════════════
 
 abstract class OnlineLobbyState extends Equatable {
   @override List<Object?> get props => [];
@@ -49,30 +59,52 @@ class LobbyLoading extends OnlineLobbyState {}
 class LobbyCreated extends OnlineLobbyState {
   final String gameId;
   final String roomCode;
-  LobbyCreated({required this.gameId, required this.roomCode});
-  @override List<Object?> get props => [gameId, roomCode];
+  final PieceColor myColor;
+  final DateTime expiresAt;
+
+  LobbyCreated({
+    required this.gameId,
+    required this.roomCode,
+    required this.myColor,
+    required this.expiresAt,
+  });
+
+  @override List<Object?> get props => [gameId, roomCode, myColor, expiresAt];
 }
 
 class LobbyWaiting extends OnlineLobbyState {
   final String gameId;
   final String roomCode;
-  LobbyWaiting({required this.gameId, required this.roomCode});
-  @override List<Object?> get props => [gameId, roomCode];
+  final PieceColor myColor;
+  final DateTime expiresAt;
+
+  LobbyWaiting({
+    required this.gameId,
+    required this.roomCode,
+    required this.myColor,
+    required this.expiresAt,
+  });
+
+  @override List<Object?> get props => [gameId, roomCode, myColor, expiresAt];
 }
 
-class LobbyJoined extends OnlineLobbyState {
-  final String gameId;
-  final String opponentName;
-  final bool isWhite; // true = I'm white, false = I'm black
-  LobbyJoined({required this.gameId, required this.opponentName, required this.isWhite});
-  @override List<Object?> get props => [gameId, opponentName, isWhite];
-}
+/// Émis quand la room n'a pas été rejointe dans la minute
+class LobbyRoomExpired extends OnlineLobbyState {}
 
 class LobbyGameStarted extends OnlineLobbyState {
   final OnlineGame game;
-  final bool isWhite;
-  LobbyGameStarted({required this.game, required this.isWhite});
-  @override List<Object?> get props => [game, isWhite];
+  /// true = je joue les blancs
+  final bool iAmWhite;
+  /// Couleur visuelle de mes pions
+  final PieceColor myColor;
+
+  LobbyGameStarted({
+    required this.game,
+    required this.iAmWhite,
+    required this.myColor,
+  });
+
+  @override List<Object?> get props => [game, iAmWhite, myColor];
 }
 
 class LobbyError extends OnlineLobbyState {
@@ -81,39 +113,67 @@ class LobbyError extends OnlineLobbyState {
   @override List<Object?> get props => [message];
 }
 
-// ─── BLOC ──────────────────────────────────────────────────────
+// ═══════════════════════════════════════════════════════════════
+// BLOC
+// ═══════════════════════════════════════════════════════════════
 
 class OnlineLobbyBloc extends Bloc<OnlineLobbyEvent, OnlineLobbyState> {
   final OnlineGameRepository _repo;
+
   StreamSubscription<OnlineGame>? _gameSub;
+  Timer? _expiryTimer;
 
   OnlineLobbyBloc({required OnlineGameRepository repo})
       : _repo = repo,
         super(LobbyInitial()) {
     on<CreateGameRequested>(_onCreate);
     on<JoinGameRequested>(_onJoin);
-    on<WaitingForOpponent>(_onWaiting);
-    on<OpponentJoined>(_onOpponentJoined);
+    on<_WaitingForOpponent>(_onWaiting);
+    on<_OpponentJoined>(_onOpponentJoined);
+    on<_RoomExpired>(_onRoomExpired);
     on<LobbyReset>(_onReset);
   }
 
-  Future<void> _onCreate(CreateGameRequested event, Emitter<OnlineLobbyState> emit) async {
+  // ── Créer une partie ──────────────────────────────────────────
+
+  Future<void> _onCreate(
+    CreateGameRequested event,
+    Emitter<OnlineLobbyState> emit,
+  ) async {
     emit(LobbyLoading());
     try {
-      final result = await _repo.createGame(event.playerId);
-      emit(LobbyCreated(gameId: result.gameId, roomCode: result.roomCode));
-
-      // Start watching for opponent to join
-      add(WaitingForOpponent(result.gameId));
+      final result = await _repo.createGame(
+        event.playerId,
+        creatorColor: event.chosenColor,
+      );
+ 
+      final expiresAt = DateTime.now().add(const Duration(minutes: 1));
+ 
+      emit(LobbyCreated(
+        gameId:    result.gameId,
+        roomCode:  result.roomCode,
+        myColor:   event.chosenColor,
+        expiresAt: expiresAt,
+      ));
+ 
+      add(_WaitingForOpponent(result.gameId, result.roomCode));
+ 
     } catch (e) {
-      emit(LobbyError('Impossible de créer la partie. Vérifie ta connexion.'));
+      // Affiche l'erreur RÉELLE dans l'UI pour diagnostic
+      // → Retire ce message et remets le message générique une fois corrigé
+      emit(LobbyError('DEBUG: $e'));
     }
   }
 
-  Future<void> _onJoin(JoinGameRequested event, Emitter<OnlineLobbyState> emit) async {
+  // ── Rejoindre une partie ──────────────────────────────────────
+  Future<void> _onJoin(
+    JoinGameRequested event,
+    Emitter<OnlineLobbyState> emit,
+  ) async {
     emit(LobbyLoading());
     try {
       final result = await _repo.joinGame(event.roomCode, event.playerId);
+
       if (result.error != null) {
         emit(LobbyError(result.error!));
         return;
@@ -125,40 +185,91 @@ class OnlineLobbyBloc extends Bloc<OnlineLobbyEvent, OnlineLobbyState> {
         return;
       }
 
-      // I joined as black — game should now be in_progress
-      emit(LobbyGameStarted(game: game, isWhite: false));
+      // Le joiner reçoit la couleur opposée au créateur
+      final myColor = game.creatorColor.opposite;
+      final iAmWhite = myColor == PieceColor.white;
+
+      emit(LobbyGameStarted(
+        game:      game,
+        iAmWhite:  iAmWhite,
+        myColor:   myColor,
+      ));
     } catch (e) {
       emit(LobbyError('Code invalide ou partie expirée.'));
     }
   }
 
-  Future<void> _onWaiting(WaitingForOpponent event, Emitter<OnlineLobbyState> emit) async {
+  // ── Attente adversaire + timer expiration ─────────────────────
+  Future<void> _onWaiting(
+    _WaitingForOpponent event,
+    Emitter<OnlineLobbyState> emit,
+  ) async {
+    final created = state as LobbyCreated;
+
     emit(LobbyWaiting(
-      gameId: (state as LobbyCreated).gameId,
-      roomCode: (state as LobbyCreated).roomCode,
+      gameId:    created.gameId,
+      roomCode:  created.roomCode,
+      myColor:   created.myColor,
+      expiresAt: created.expiresAt,
     ));
 
+    // Timer local : si la room expire côté client avant que l'adversaire rejoigne
+    _expiryTimer?.cancel();
+    _expiryTimer = Timer(
+      created.expiresAt.difference(DateTime.now()),
+      () => add(_RoomExpired()),
+    );
+
+    // Watch Realtime
     _gameSub?.cancel();
     _gameSub = _repo.watchGame(event.gameId).listen((game) {
       if (game.isInProgress) {
-        add(OpponentJoined(game));
+        _expiryTimer?.cancel();
+        add(_OpponentJoined(game));
+      } else if (game.isAbandoned || game.isExpired) {
+        _expiryTimer?.cancel();
+        add(_RoomExpired());
       }
     });
   }
 
-  void _onOpponentJoined(OpponentJoined event, Emitter<OnlineLobbyState> emit) {
+  // ── Adversaire a rejoint ──────────────────────────────────────
+  void _onOpponentJoined(
+    _OpponentJoined event,
+    Emitter<OnlineLobbyState> emit,
+  ) {
     _gameSub?.cancel();
-    emit(LobbyGameStarted(game: event.game, isWhite: true));
+    final game = event.game;
+
+    // Le créateur est toujours celui qui a choisi sa couleur
+    final myColor = game.creatorColor;
+    emit(LobbyGameStarted(
+      game:     game,
+      iAmWhite: myColor == PieceColor.white,
+      myColor:  myColor,
+    ));
   }
 
+  // ── Room expirée ──────────────────────────────────────────────
+  void _onRoomExpired(
+    _RoomExpired event,
+    Emitter<OnlineLobbyState> emit,
+  ) {
+    _gameSub?.cancel();
+    emit(LobbyRoomExpired());
+  }
+
+  // ── Reset ─────────────────────────────────────────────────────
   void _onReset(LobbyReset event, Emitter<OnlineLobbyState> emit) {
     _gameSub?.cancel();
+    _expiryTimer?.cancel();
     emit(LobbyInitial());
   }
 
   @override
   Future<void> close() {
     _gameSub?.cancel();
+    _expiryTimer?.cancel();
     return super.close();
   }
 }

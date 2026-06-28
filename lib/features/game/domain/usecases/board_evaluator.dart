@@ -2,123 +2,149 @@ import '../../../../core/constants/game_constants.dart';
 import '../entities/game_entities.dart';
 import 'game_engine.dart';
 
-/// Heuristic board evaluator for French checkers.
-/// Positive score = advantage for BLACK (AI), Negative = advantage for WHITE (human).
-/// 
-/// Evaluation factors:
-/// 1. Material count (pawns & kings)
-/// 2. King promotion proximity
-/// 3. Center control
-/// 4. Back-row defense
-/// 5. Piece mobility
-/// 6. King vs pawn advantage
+/// Évaluateur heuristique pour les dames françaises (10×10).
+///
+/// Score POSITIF  = avantage pour NOIR (IA).
+/// Score NÉGATIF  = avantage pour BLANC (humain).
+///
+/// Facteurs pris en compte :
+///   1. Matériel (pions & dames)
+///   2. Tables positionnelles (piece-square tables)
+///   3. Défense de la rangée arrière
+///   4. Avancement vers promotion
+///   5. Mobilité approchée
+///   6. Ajustements fin de partie
 class BoardEvaluator {
-  // ── Material values ─────────────────────────────────────────
+  // ── Valeurs de base ──────────────────────────────────────────
   static const int _pawnValue = 100;
-  static const int _kingValue = 280; // Kings are ~2.8x more valuable
+  static const int _kingValue = 320; // ≈3.2× pion (standard dames)
 
-  // ── Positional bonuses ──────────────────────────────────────
-  static const int _centerBonus       = 8;
-  static const int _backRowBonus      = 12;
-  static const int _promotionRowBonus = 5;
-  static const int _mobilityBonus     = 3;
-  static const int _safeEdgeBonus     = 4;
+  // ── Bonus positionnels ───────────────────────────────────────
+  static const int _backRowDefenseBonus = 18; // défenseur arrière = précieux
+  static const int _mobilityWeight      = 4;  // par coup disponible en plus
 
-  // Center squares (rows 3-6, cols 2-7)
-  static bool _isCenter(int row, int col) =>
-      row >= 3 && row <= 6 && col >= 2 && col <= 7;
+  // ── Table positionnelle PION pour NOIR (index = row) ─────────
+  // Noir part de row 0, promeut à row 9.
+  // Plus un pion avance, plus il est précieux.
+  static const List<int> _blackPawnRowBonus = [
+    0,   // row 0 — rangée de départ (neutre)
+    2,   // row 1
+    4,   // row 2
+    6,   // row 3 — milieu de terrain
+    10,  // row 4 — centre fort
+    12,  // row 5 — centre fort
+    16,  // row 6 — avancé
+    20,  // row 7 — très avancé
+    26,  // row 8 — quasi-promotion
+    0,   // row 9 — promu (ne devrait pas arriver pour un pion)
+  ];
 
-  // Strong center (rows 4-5, cols 3-6)
-  static bool _isStrongCenter(int row, int col) =>
-      row >= 4 && row <= 5 && col >= 3 && col <= 6;
+  // ── Table positionnelle PION pour BLANC (index = row) ────────
+  // Blanc part de row 9, promeut à row 0. Symétrique.
+  static const List<int> _whitePawnRowBonus = [
+    0,   // row 0 — quasi-promotion
+    26,  // row 1
+    20,  // row 2
+    16,  // row 3
+    12,  // row 4 — centre fort
+    10,  // row 5 — centre fort
+    6,   // row 6 — milieu
+    4,   // row 7
+    2,   // row 8
+    0,   // row 9 — rangée de départ
+  ];
 
-  // Safe edge squares (col 0 or col 9)
-  static bool _isSafeEdge(int col) => col == 0 || col == 9;
+  // ── Bonus colonne (centre = meilleur) ────────────────────────
+  // Colonnes 0-9 → bonus de 0 à 10 vers le centre
+  static const List<int> _colBonus = [
+    0, 2, 4, 6, 8, 8, 6, 4, 2, 0,
+  ];
 
-  /// Evaluate the board from BLACK's perspective.
-  /// Call with negation for WHITE's perspective.
+  // ── Bonus colonne pour les DAMES (encore plus fort au centre) ─
+  static const List<int> _kingColBonus = [
+    0, 2, 5, 8, 12, 12, 8, 5, 2, 0,
+  ];
+
+  // ── Bonus rangée pour les DAMES (centre du plateau) ──────────
+  static const List<int> _kingRowBonus = [
+    0, 2, 5, 8, 12, 12, 8, 5, 2, 0,
+  ];
+
+  // ─────────────────────────────────────────────────────────────
+
+  /// Point d'entrée principal.
   static int evaluate(GameEngine engine) {
+    // Résultats terminaux — priorité absolue
     if (engine.gameStatus == GameConstants.resultBlackWins) return 100000;
     if (engine.gameStatus == GameConstants.resultWhiteWins) return -100000;
-    if (engine.gameStatus == GameConstants.resultDraw) return 0;
+    if (engine.gameStatus == GameConstants.resultDraw)      return 0;
 
     int score = 0;
-    int whiteMobility = 0;
-    int blackMobility = 0;
+    int blackPawns = 0, whitePawns = 0;
+    int blackKings = 0, whiteKings = 0;
 
     for (int row = 0; row < 10; row++) {
       for (int col = 0; col < 10; col++) {
         final piece = engine.board[row][col];
-        if (piece == null || piece.isEmpty) continue;
+        if (piece.isEmpty) continue;
 
-        final isBlack = piece?.isBlack ?? false;
-        final sign = isBlack ? 1 : -1;
+        final isBlack = piece.isBlack;
+        final sign    = isBlack ? 1 : -1;
 
-        // ── Material ─────────────────────────────────────────
-        final materialValue = piece.isKing ? _kingValue : _pawnValue;
-        score += sign * materialValue;
-
-        // ── King bonus ───────────────────────────────────────
         if (piece.isKing) {
-          // Kings are more valuable in center
-          if (_isStrongCenter(row, col)) score += sign * (_centerBonus * 2);
-          else if (_isCenter(row, col)) score += sign * _centerBonus;
-          // Penalize kings on back row (wasted)
-          if ((isBlack && row == 9) || (!isBlack && row == 0)) {
-            score -= sign * 15;
-          }
+          // ── Dame ─────────────────────────────────────────────
+          score += sign * _kingValue;
+          score += sign * _kingRowBonus[row];
+          score += sign * _kingColBonus[col];
+
+          if (isBlack) blackKings++; else whiteKings++;
         } else {
-          // ── Pawn positional bonuses ──────────────────────
-          // Center control
-          if (_isStrongCenter(row, col)) score += sign * _centerBonus;
-          else if (_isCenter(row, col)) score += sign * (_centerBonus ~/ 2);
+          // ── Pion ──────────────────────────────────────────────
+          score += sign * _pawnValue;
 
-          // Back row defense (own back row)
+          // Table positionnelle par rangée
+          score += sign * (isBlack
+              ? _blackPawnRowBonus[row]
+              : _whitePawnRowBonus[row]);
+
+          // Bonus colonne (centre)
+          score += sign * _colBonus[col];
+
+          // Bonus défense rangée arrière (own back row)
+          // Noir défend row 0 / Blanc défend row 9
           if ((isBlack && row == 0) || (!isBlack && row == 9)) {
-            score += sign * _backRowBonus;
+            score += sign * _backRowDefenseBonus;
           }
 
-          // Promotion proximity
-          final promotionProximity = isBlack
-              ? row // closer to row 9
-              : (9 - row); // closer to row 0
-          score += sign * (promotionProximity * _promotionRowBonus ~/ 9);
-
-          // Safe edge
-          if (_isSafeEdge(col)) score += sign * _safeEdgeBonus;
-
-          // Triangle formation bonus (top 3 rows for black, bottom 3 for white)
-          if (isBlack && row <= 2) score += sign * 6;
-          if (!isBlack && row >= 7) score += sign * 6;
+          if (isBlack) blackPawns++; else whitePawns++;
         }
       }
     }
 
-    // ── Mobility ────────────────────────────────────────────
-    // Count available moves for each side
-    final savedPlayer = engine.currentPlayer;
+    // ── Avantage matériel ────────────────────────────────────
+    // Bonus additionnel quand on domine en matériel
+    final blackTotal = blackPawns + blackKings;
+    final whiteTotal = whitePawns + whiteKings;
+    final materialDiff = blackTotal - whiteTotal;
+    if (materialDiff > 0) score += materialDiff * 20; // noir domine
+    if (materialDiff < 0) score += materialDiff * 20; // blanc domine
 
-    // We can't easily switch players in the engine without making a move,
-    // so we approximate mobility by counting pieces on the board
-    // (more pieces generally = more mobility)
-    score += sign_mobility(engine.blackPieceCount, engine.whitePieceCount);
+    // ── Mobilité (approximation légère) ──────────────────────
+    // On utilise le nombre de coups valides du joueur courant.
+    // C'est un proxy raisonnable sans switch de joueur coûteux.
+    final mobility = engine.getValidMoves().length;
+    final mobilitySign = engine.currentPlayer == GameConstants.playerBlack ? 1 : -1;
+    score += mobilitySign * mobility * _mobilityWeight;
 
-    // ── Endgame adjustments ─────────────────────────────────
-    // Encourage piece exchange when winning
-    final blackTotal = engine.blackPieceCount;
-    final whiteTotal = engine.whitePieceCount;
-    if (blackTotal > whiteTotal) {
-      // Black is winning material-wise — encourage exchanges
-      score += (blackTotal - whiteTotal) * 15;
-    } else if (whiteTotal > blackTotal) {
-      score -= (whiteTotal - blackTotal) * 15;
+    // ── Fin de partie : roi contre pion(s) ───────────────────
+    // Encourage une progression agressive des dames en endgame
+    if (blackKings > 0 && whiteTotal <= 3) {
+      score += blackKings * 40; // accélère la conclusion
+    }
+    if (whiteKings > 0 && blackTotal <= 3) {
+      score -= whiteKings * 40;
     }
 
     return score;
-  }
-
-  static int sign_mobility(int blackPieces, int whitePieces) {
-    // Simple mobility approximation
-    return (blackPieces - whitePieces) * _mobilityBonus;
   }
 }
