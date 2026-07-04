@@ -11,6 +11,7 @@ import 'features/game/presentation/screens/game_screen.dart';
 import 'features/game/presentation/screens/home_screen.dart';
 import 'features/leaderboard/presentation/bloc/leaderboard_bloc.dart';
 import 'features/leaderboard/presentation/screens/leaderboard_screen.dart';
+import 'features/splash/splash_screen.dart';
 import 'features/online/domain/entities/online_game.dart';
 import 'features/online/presentation/bloc/online_game_bloc.dart';
 import 'features/online/presentation/bloc/online_lobby_bloc.dart';
@@ -20,11 +21,19 @@ import 'features/profile/presentation/profile_screen.dart';
 import 'service_locator.dart';
 import 'package:dames_app/core/constants/game_constants.dart' hide Player;
 
+
+
+
 final sl = ServiceLocator.instance;
 
 final appRouter = GoRouter(
   initialLocation: '/',
   routes: [
+       
+       GoRoute(
+  path: '/splash',
+  builder: (context, state) => const SplashScreen(nextRoute: '/'),
+),
 
     // ── Auth ────────────────────────────────────────────────────
     GoRoute(
@@ -81,6 +90,8 @@ final appRouter = GoRouter(
             player2Name: extra['player2']   as String? ?? 'Joueur 2',
             player1Id:   extra['player1Id'] as String?,
             mode:        GameMode.local,
+            // ← AJOUT : couleur choisie dans le dialog du HomeScreen
+            player1IsWhite: extra['player1IsWhite'] as bool? ?? true,
           ),
         );
       },
@@ -99,6 +110,8 @@ final appRouter = GoRouter(
             player1Id:     extra['playerId']   as String?,
             mode:          GameMode.vsAI,
             aiDifficulty:  extra['difficulty'] as AiDifficulty? ?? AiDifficulty.medium,
+            // ← AJOUT : couleur choisie dans DifficultySelectionScreen
+            player1IsWhite: extra['humanIsWhite'] as bool? ?? true,
           ),
         );
       },

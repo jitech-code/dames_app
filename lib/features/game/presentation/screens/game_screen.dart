@@ -17,7 +17,11 @@ class GameScreen extends StatefulWidget {
   final String? player1Id;
   final String? player2Id;
   final GameMode mode;
-  final AiDifficulty? aiDifficulty;                      // ← type fort, plus dynamic
+  final AiDifficulty? aiDifficulty;
+
+  /// true = player1 joue les BLANCS (commence en premier)
+  /// false = player1 joue les NOIRS (l'IA ou player2 joue blanc et démarre)
+  final bool player1IsWhite;
 
   const GameScreen({
     super.key,
@@ -27,6 +31,7 @@ class GameScreen extends StatefulWidget {
     this.player2Id,
     required this.mode,
     this.aiDifficulty,
+    this.player1IsWhite = true,
   });
 
   @override
@@ -43,6 +48,7 @@ class _GameScreenState extends State<GameScreen> {
         player2Name: widget.player2Name,
         mode: widget.mode,
         aiDifficulty: widget.aiDifficulty ?? AiDifficulty.medium,
+        player1IsWhite: widget.player1IsWhite,
       ));
     });
   }
@@ -68,7 +74,7 @@ class _GameScreenState extends State<GameScreen> {
                     Expanded(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: BoardWidget(),                // ← pas const (BoardWidget n'est pas const)
+                        child: BoardWidget(),
                       ),
                     ),
 
@@ -86,7 +92,7 @@ class _GameScreenState extends State<GameScreen> {
                       ),
 
                     if (state.phase != GamePhase.aiThinking)
-                      _buildMoveLog(state),
+                      _buildStatusMessage(state),
 
                     const SizedBox(height: 16),
                   ],
@@ -102,7 +108,7 @@ class _GameScreenState extends State<GameScreen> {
                   currentPlayerName: state.currentPlayerName,
                   onPlayAgain: () =>
                       context.read<GameBloc>().add(GameRestarted()),
-                  onMainMenu: () => context.go('/'),
+                  onMainMenu: () => context.pop(), // ← revient au Home, pas au login
                 ),
             ],
           );
@@ -173,46 +179,51 @@ class _GameScreenState extends State<GameScreen> {
         ),
       );
 
-  // GameInfoBar n'est pas const — on l'instancie normalement
   Widget _buildPlayerInfo() => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: GameInfoBar(),
       );
 
-  Widget _buildMoveLog(GameState state) {
-    if (state.engine == null || state.engine!.moveHistory.isEmpty) {
-      return const SizedBox(height: 32);
+  Widget _buildStatusMessage(GameState state) {
+    if (state.engine == null) return const SizedBox(height: 32);
+
+    String message;
+    Color color;
+
+    final isP1Turn = state.player1IsWhite
+        ? state.engine!.currentPlayer == GameConstants.playerWhite
+        : state.engine!.currentPlayer == GameConstants.playerBlack;
+
+    if (state.phase == GamePhase.playing) {
+      if (state.mode == GameMode.vsAI && !isP1Turn) {
+        message = '';
+        color = AppColors.textMuted;
+      } else {
+        message = 'À ${state.currentPlayerName} de jouer';
+        color = AppColors.gold;
+      }
+    } else {
+      message = '';
+      color = AppColors.textMuted;
     }
-    final history = state.engine!.moveHistory;
-    final lastFew =
-        history.length > 4 ? history.sublist(history.length - 4) : history;
+
     return SizedBox(
-      height: 28,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: lastFew.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 6),
-        itemBuilder: (_, i) {
-          final move = lastFew[i];
-          return Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceElevated,
-              border: Border.all(color: AppColors.border),
-              borderRadius: BorderRadius.circular(2),
-            ),
-            child: Text(
-              '(${move.from.row},${move.from.col})→'
-              '(${move.to.row},${move.to.col})'
-              '${move.isCapture ? " ×${move.captures.length}" : ""}',
-              style: GoogleFonts.raleway(
-                fontSize: 9,
-                color: AppColors.textMuted,
-              ),
-            ),
-          );
-        },
+      height: 32,
+      child: Center(
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 300),
+          child: message.isNotEmpty
+              ? Text(
+                  message,
+                  key: ValueKey(message),
+                  style: GoogleFonts.raleway(
+                    fontSize: 13,
+                    color: color,
+                    letterSpacing: 0.5,
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
       ),
     );
   }
@@ -239,8 +250,8 @@ class _GameScreenState extends State<GameScreen> {
           ),
           ElevatedButton(
             onPressed: () {
-              Navigator.pop(ctx);
-              context.go('/');
+              Navigator.pop(ctx);   // ferme le dialog
+              context.pop();        // ← revient à l'écran précédent (Home), pas au login
             },
             child: const Text('Quitter'),
           ),

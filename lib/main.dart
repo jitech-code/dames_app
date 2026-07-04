@@ -25,7 +25,7 @@ void main() async {
     url: AppConstants.supabaseUrl,
     anonKey: AppConstants.supabaseAnonKey,
   );
-
+SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   runApp(const DamesApp());
 }
 

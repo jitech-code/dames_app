@@ -8,7 +8,9 @@ import '../../domain/usecases/minimax_engine.dart';
 import '../../domain/usecases/ai_difficulty.dart';
 import 'package:dames_app/core/constants/game_constants.dart';
 
-// ─── EVENTS ────────────────────────────────────────────────────
+// ═══════════════════════════════════════════════════════════════
+// EVENTS
+// ═══════════════════════════════════════════════════════════════
 
 abstract class GameEvent extends Equatable {
   @override List<Object?> get props => [];
@@ -20,14 +22,24 @@ class GameStarted extends GameEvent {
   final GameMode mode;
   final AiDifficulty aiDifficulty;
 
+  /// true  = player1 joue les BLANCS (commence en premier)
+  /// false = player1 joue les NOIRS
+  ///
+  /// En mode vsAI : player2 = l'IA. Si player1IsWhite == false,
+  /// l'IA joue les blancs et démarre la partie.
+  final bool player1IsWhite;
+
   GameStarted({
     required this.player1Name,
     required this.player2Name,
     required this.mode,
     this.aiDifficulty = AiDifficulty.medium,
+    this.player1IsWhite = true,
   });
 
-  @override List<Object?> get props => [player1Name, player2Name, mode, aiDifficulty];
+  @override
+  List<Object?> get props =>
+      [player1Name, player2Name, mode, aiDifficulty, player1IsWhite];
 }
 
 class PieceSelected extends GameEvent {
@@ -51,7 +63,9 @@ class AiMoveComputed extends GameEvent {
 class GameRestarted extends GameEvent {}
 class AnimationCompleted extends GameEvent {}
 
-// ─── STATE ─────────────────────────────────────────────────────
+// ═══════════════════════════════════════════════════════════════
+// STATE
+// ═══════════════════════════════════════════════════════════════
 
 enum GamePhase { idle, playing, aiThinking, animating, gameOver }
 
@@ -68,6 +82,9 @@ class GameState extends Equatable {
   final Move? lastMove;
   final String? aiThinkingMessage;
 
+  /// true = player1 joue les blancs
+  final bool player1IsWhite;
+
   const GameState({
     this.engine,
     this.selectedPosition,
@@ -80,6 +97,7 @@ class GameState extends Equatable {
     this.aiDifficulty = AiDifficulty.medium,
     this.lastMove,
     this.aiThinkingMessage,
+    this.player1IsWhite = true,
   });
 
   GameState copyWith({
@@ -94,6 +112,7 @@ class GameState extends Equatable {
     AiDifficulty? aiDifficulty,
     Move? lastMove,
     String? aiThinkingMessage,
+    bool? player1IsWhite,
     bool clearSelected = false,
     bool clearWinner = false,
     bool clearLastMove = false,
@@ -101,7 +120,8 @@ class GameState extends Equatable {
   }) {
     return GameState(
       engine: engine ?? this.engine,
-      selectedPosition: clearSelected ? null : (selectedPosition ?? this.selectedPosition),
+      selectedPosition:
+          clearSelected ? null : (selectedPosition ?? this.selectedPosition),
       availableMoves: availableMoves ?? this.availableMoves,
       phase: phase ?? this.phase,
       winnerName: clearWinner ? null : (winnerName ?? this.winnerName),
@@ -110,27 +130,47 @@ class GameState extends Equatable {
       mode: mode ?? this.mode,
       aiDifficulty: aiDifficulty ?? this.aiDifficulty,
       lastMove: clearLastMove ? null : (lastMove ?? this.lastMove),
-      aiThinkingMessage: clearAiMessage ? null : (aiThinkingMessage ?? this.aiThinkingMessage),
+      aiThinkingMessage:
+          clearAiMessage ? null : (aiThinkingMessage ?? this.aiThinkingMessage),
+      player1IsWhite: player1IsWhite ?? this.player1IsWhite,
     );
   }
 
   bool get isWhiteTurn => engine?.currentPlayer == GameConstants.playerWhite;
-  String get currentPlayerName => isWhiteTurn ? player1Name : player2Name;
-  bool get isAiTurn => mode == GameMode.vsAI && !isWhiteTurn;
 
-  List<Position> get possibleDestinations => availableMoves.map((m) => m.to).toList();
+  /// Nom du joueur dont c'est le tour, en tenant compte du choix de couleur
+  String get currentPlayerName {
+    final whiteName = player1IsWhite ? player1Name : player2Name;
+    final blackName = player1IsWhite ? player2Name : player1Name;
+    return isWhiteTurn ? whiteName : blackName;
+  }
+
+  /// true si player1 (l'humain en mode vsAI) joue les noirs
+  bool get player1IsBlack => !player1IsWhite;
+
+  /// En mode vsAI : est-ce le tour de l'IA ?
+  /// L'IA joue toujours la couleur opposée à player1.
+  bool get isAiTurn {
+    if (mode != GameMode.vsAI) return false;
+    final aiIsWhite = !player1IsWhite;
+    return isWhiteTurn == aiIsWhite;
+  }
+
+  List<Position> get possibleDestinations =>
+      availableMoves.map((m) => m.to).toList();
 
   @override
   List<Object?> get props => [
-    // engine RETIRÉ intentionnellement :
-    // GameEngine est muté en place — Equatable le comparerait par référence
-    // et bloquerait les rebuilds même quand le board a changé.
-    selectedPosition, availableMoves, phase, winnerName,
-    player1Name, player2Name, mode, aiDifficulty, lastMove, aiThinkingMessage,
-  ];
+        // engine RETIRÉ intentionnellement (muté en place, cf. note historique)
+        selectedPosition, availableMoves, phase, winnerName,
+        player1Name, player2Name, mode, aiDifficulty, lastMove,
+        aiThinkingMessage, player1IsWhite,
+      ];
 }
 
-// ─── BLOC ──────────────────────────────────────────────────────
+// ═══════════════════════════════════════════════════════════════
+// BLOC
+// ═══════════════════════════════════════════════════════════════
 
 class GameBloc extends Bloc<GameEvent, GameState> {
   MinimaxEngine? _aiEngine;
@@ -161,6 +201,7 @@ class GameBloc extends Bloc<GameEvent, GameState> {
       player2Name: event.player2Name,
       mode: event.mode,
       aiDifficulty: event.aiDifficulty,
+      player1IsWhite: event.player1IsWhite,
       phase: GamePhase.playing,
       availableMoves: const [],
       clearSelected: true,
@@ -168,6 +209,13 @@ class GameBloc extends Bloc<GameEvent, GameState> {
       clearLastMove: true,
       clearAiMessage: true,
     ));
+
+    // ── Cas spécial : player1 a choisi NOIR en mode vsAI ──
+    // Les blancs commencent toujours. Si l'IA est blanche,
+    // c'est à elle de jouer le tout premier coup.
+    if (event.mode == GameMode.vsAI && !event.player1IsWhite) {
+      _triggerAiMove(engine, emit);
+    }
   }
 
   // ── PieceSelected ───────────────────────────────────────────
@@ -181,10 +229,12 @@ class GameBloc extends Bloc<GameEvent, GameState> {
     final pos   = event.position;
     final piece = engine.board[pos.row][pos.col];
 
-    debugPrint('PIECE_SELECTED: pos=$pos owner=${piece.owner} currentPlayer=${engine.currentPlayer} isEmpty=${piece.isEmpty}');
+    debugPrint(
+        'PIECE_SELECTED: pos=$pos owner=${piece.owner} currentPlayer=${engine.currentPlayer} isEmpty=${piece.isEmpty}');
 
     // Tap sur une destination possible → exécuter le move
-    if (state.selectedPosition != null && state.possibleDestinations.contains(pos)) {
+    if (state.selectedPosition != null &&
+        state.possibleDestinations.contains(pos)) {
       final move = state.availableMoves.firstWhere((m) => m.to == pos);
       debugPrint('MOVE_REQUESTED: $move');
       add(MoveExecuted(move));
@@ -192,7 +242,6 @@ class GameBloc extends Bloc<GameEvent, GameState> {
     }
 
     // Sélectionner sa propre pièce
-    // piece.owner comparé directement à engine.currentPlayer (tous deux Player enum)
     if (!piece.isEmpty && piece.owner == engine.currentPlayer) {
       final allValid      = engine.getValidMoves();
       final validFromThis = allValid.where((m) => m.from == pos).toList();
@@ -200,9 +249,9 @@ class GameBloc extends Bloc<GameEvent, GameState> {
       debugPrint('VALID_MOVES from $pos: ${validFromThis.length}');
 
       if (validFromThis.isNotEmpty) {
-        emit(state.copyWith(selectedPosition: pos, availableMoves: validFromThis));
+        emit(state.copyWith(
+            selectedPosition: pos, availableMoves: validFromThis));
       } else {
-        // Pièce sans move valide (obligations de capture ailleurs)
         emit(state.copyWith(clearSelected: true, availableMoves: const []));
       }
     } else {
@@ -210,14 +259,16 @@ class GameBloc extends Bloc<GameEvent, GameState> {
     }
   }
 
-  // ── MoveExecuted ────────────────────────────────────────────
+  // ── MoveExecuted (coup humain) ────────────────────────────────
 
-  Future<void> _onMoveExecuted(MoveExecuted event, Emitter<GameState> emit) async {
+  Future<void> _onMoveExecuted(
+      MoveExecuted event, Emitter<GameState> emit) async {
     final engine = state.engine;
     if (engine == null) return;
 
     final success = engine.applyMove(event.move);
-    debugPrint('MOVE_APPLIED: success=$success gameStatus=${engine.gameStatus}');
+    debugPrint(
+        'MOVE_APPLIED: success=$success gameStatus=${engine.gameStatus}');
     if (!success) return;
 
     if (engine.isGameOver) {
@@ -233,9 +284,9 @@ class GameBloc extends Bloc<GameEvent, GameState> {
       availableMoves: const [],
     ));
 
-    // Déclencher l'IA si c'est son tour
-    if (state.mode == GameMode.vsAI &&
-        engine.currentPlayer == GameConstants.playerBlack) {
+    // Déclencher l'IA si c'est maintenant son tour
+    // (couleur de l'IA = opposée à player1IsWhite)
+    if (state.mode == GameMode.vsAI && state.isAiTurn) {
       _triggerAiMove(engine, emit);
     }
   }
@@ -287,12 +338,14 @@ class GameBloc extends Bloc<GameEvent, GameState> {
 
   // ── Game Over ───────────────────────────────────────────────
 
-  void _handleGameOver(GameEngine engine, Move lastMove, Emitter<GameState> emit) {
+  void _handleGameOver(
+      GameEngine engine, Move lastMove, Emitter<GameState> emit) {
     String? winner;
+
     if (engine.gameStatus == GameConstants.resultWhiteWins) {
-      winner = state.player1Name;
+      winner = state.player1IsWhite ? state.player1Name : state.player2Name;
     } else if (engine.gameStatus == GameConstants.resultBlackWins) {
-      winner = state.player2Name;
+      winner = state.player1IsWhite ? state.player2Name : state.player1Name;
     }
 
     emit(state.copyWith(
@@ -314,10 +367,12 @@ class GameBloc extends Bloc<GameEvent, GameState> {
       player2Name: state.player2Name,
       mode: state.mode,
       aiDifficulty: state.aiDifficulty,
+      player1IsWhite: state.player1IsWhite,
     ));
   }
 
-  void _onAnimationCompleted(AnimationCompleted event, Emitter<GameState> emit) {
+  void _onAnimationCompleted(
+      AnimationCompleted event, Emitter<GameState> emit) {
     emit(state.copyWith(phase: GamePhase.gameOver));
   }
 
